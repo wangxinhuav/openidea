@@ -1366,11 +1366,11 @@ mod tests {
             extra_json: None,
         };
 
-        let other_id = ops::debug::debug_start(&host, "other", launch_cfg(&root_b)).await.unwrap();
+        let other_id = ops::debug::debug_start(&host, "other", launch_cfg(&root_b), None).await.unwrap();
         let start_a = tokio::spawn({
             let host = host.clone();
             let cfg = launch_cfg(&root_a);
-            async move { ops::debug::debug_start(&host, "main", cfg).await }
+            async move { ops::debug::debug_start(&host, "main", cfg, None).await }
         });
 
         tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified()).await.unwrap();
@@ -1460,7 +1460,7 @@ mod tests {
         };
         let start = tokio::spawn({
             let host = host.clone();
-            async move { ops::debug::debug_start(&host, "main", cfg).await }
+            async move { ops::debug::debug_start(&host, "main", cfg, None).await }
         });
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -1537,7 +1537,7 @@ mod tests {
             env: Default::default(),
             extra_json: None,
         };
-        let id = ops::debug::debug_start(&host, "main", cfg).await.unwrap();
+        let id = ops::debug::debug_start(&host, "main", cfg, None).await.unwrap();
         assert_eq!(
             host.debugger.sessions(None).into_iter().map(|s| s.id).collect::<Vec<_>>(),
             vec![id],

@@ -83,7 +83,7 @@ impl Fixture {
 /// Two Debugs, each failing only at kotlin-debug-adapter's missing executable.
 async fn debug_twice(f: &Fixture) {
     for _ in 0..2 {
-        let error = debug_start(&f.host, "main", f.kotlin_launch()).await.unwrap_err();
+        let error = debug_start(&f.host, "main", f.kotlin_launch(), None).await.unwrap_err();
         assert!(!error.message.contains("Restricted Mode"), "{}", error.message);
     }
 }
@@ -109,7 +109,7 @@ async fn a_missing_kotlin_lsp_gives_one_notice_over_two_debugs() {
 async fn a_kotlin_lsp_config_without_its_debug_server_is_refused() {
     let f = Fixture::new(&[]).await;
     let config = f.launch(ide_dap::kotlin_lsp::ADAPTER, serde_json::json!({"mainClass": "com.example.AppKt"}));
-    let refused = debug_start(&f.host, "main", config).await.unwrap_err();
+    let refused = debug_start(&f.host, "main", config, None).await.unwrap_err();
     assert_eq!(refused.kind, ide_core::error::ErrorKind::InvalidInput);
     assert!(refused.message.contains("debugServer"), "{}", refused.message);
     assert!(f.notices().is_empty());

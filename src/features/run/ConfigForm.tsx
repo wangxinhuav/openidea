@@ -13,7 +13,8 @@ import { commands, isTauri, type BuildPolicy, type ComposeOverride, type RunConf
 import { useWorkflowSettings } from "@/platform/workflowSettings";
 import { relativePath, useProject } from "@/platform/project";
 import { isRemoteWindow } from "@/platform/remote";
-import { choosePath, choosePaths as chooseHostPaths } from "@/platform/choosePath";
+import { choosePath, choosePaths as chooseHostPaths, chooseSavePath } from "@/platform/choosePath";
+import { ipcPath, isAbsolutePath } from "@/platform/paths";
 import { txPart, useTx, useTxTemplate } from "@/platform/i18n";
 import {
   Button,
@@ -38,6 +39,7 @@ import { ComposePortWarning } from "./ComposePortWarning";
 import { BeforeLaunchTasks } from "./BeforeLaunchTasks";
 import { ExpandableTextarea } from "./ExpandableTextarea";
 import { CWD_MACROS } from "./cwdMacros";
+import { joinPath } from "./links";
 import {
   commandLine,
   compoundCycle,
@@ -410,6 +412,12 @@ export function ConfigForm({
   const noProcess = compound || !!type?.debugOnly || !!type?.noProcess;
   const params = compound ? {} : formParams(config, type);
   const update = (patch: Partial<RunConfig>) => onChange({ ...config, ...patch });
+  const browseOutputFile = async () => {
+    const file = config.outputFile;
+    const defaultPath = file && root && !isAbsolutePath(file) ? joinPath(root, file) : file || root || undefined;
+    const picked = await chooseSavePath({ title: tx("Save console output to file"), defaultPath });
+    if (picked) update({ outputFile: projectRelative(root, ipcPath(picked)) });
+  };
   const setParam = (key: string, value: string) => {
     const next = { ...(params ?? {}) };
     if (value) next[key] = value;
@@ -790,13 +798,24 @@ export function ConfigForm({
               )}
               {isShown("outputFile") && (
                 <Field label="Save console output to file">
-                  <Input
-                    mono
-                    aria-label="Save console output to file"
-                    value={config.outputFile ?? ""}
-                    placeholder="File relative to the project root"
-                    onChange={(e) => update({ outputFile: e.target.value || null })}
-                  />
+                  <div className={styles.inputWithButton}>
+                    <Input
+                      mono
+                      aria-label="Save console output to file"
+                      value={config.outputFile ?? ""}
+                      placeholder="File relative to the project root"
+                      onChange={(e) => update({ outputFile: e.target.value || null })}
+                    />
+                    {isTauri() && (
+                      <IconButton
+                        icon="folder-open"
+                        size="small"
+                        iconSize={14}
+                        title="Browse for console output file"
+                        onClick={() => void browseOutputFile()}
+                      />
+                    )}
+                  </div>
                 </Field>
               )}
               <Field label="Debug adapter">

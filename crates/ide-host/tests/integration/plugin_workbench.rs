@@ -1162,7 +1162,7 @@ debugAdapter = "debugpy"
     // 4. Revoking `process:custom-tool` immediately blocks subsequent Run and Debug launches.
     plugins.set_capability("run-form-test", "process:custom-tool", false).unwrap();
     let debug_err =
-        ide_host::ops::debug::debug_start(&f.host, "main", debug_launch(&canonical_tool)).await.unwrap_err();
+        ide_host::ops::debug::debug_start(&f.host, "main", debug_launch(&canonical_tool), None).await.unwrap_err();
     assert_eq!(debug_err.kind, ide_core::error::ErrorKind::PermissionDenied, "{debug_err}");
     assert_eq!(
         ide_host::ops::run::run_start(&f.host, "main", ungranted.clone(), ide_host::ops::Channel::new(|_| {}), None)

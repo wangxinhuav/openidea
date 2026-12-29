@@ -43,7 +43,7 @@ async fn cpp_debugger_paths_override_adapter_commands() {
             env: Default::default(),
             extra_json: Some(r#"{"pid":1}"#.into()),
         };
-        let _ = debug_start(&host, "main", config.clone()).await.unwrap_err();
+        let _ = debug_start(&host, "main", config.clone(), None).await.unwrap_err();
         assert_eq!(capture.0.lock().take().unwrap().command, adapter);
 
         project
@@ -54,7 +54,7 @@ async fn cpp_debugger_paths_override_adapter_commands() {
         config.request = "launch".into();
         config.program = Some(cwd.join("app").to_str().unwrap().to_owned());
         config.extra_json = None;
-        let _ = debug_start(&host, "main", config).await.unwrap_err();
+        let _ = debug_start(&host, "main", config, None).await.unwrap_err();
         let spec = capture.0.lock().take().unwrap();
         assert_eq!(spec.adapter, adapter);
         assert_eq!(Path::new(&spec.command), root.join(configured));

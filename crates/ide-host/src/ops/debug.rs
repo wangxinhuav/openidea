@@ -15,7 +15,12 @@ use std::path::{Path, PathBuf};
 
 /// Starts a session owned by this window: its events (and those of child sessions) go here only.
 #[command(trust = trusted)]
-pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) -> IdeResult<DebugSessionId> {
+pub async fn debug_start(
+    host: &Host,
+    window: &str,
+    mut config: LaunchConfig,
+    output_file: Option<PathBuf>,
+) -> IdeResult<DebugSessionId> {
     let project = host.project(window)?;
     project.require_trust()?;
     let plugin_run = take_plugin_run(&mut config)?;
@@ -88,8 +93,6 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
     {
         window_sink = plugins.wrap_debug_output_sink(label, None, window_sink);
     }
-    let (sink, flush_output) = output::coalescing_sink(window_sink);
-    let owner = SessionOwner::new(host.owner_window(label), sink);
     let settings = match host.project(label) {
         Ok(project) => project.settings.effective(),
         Err(_) => host.global_settings.effective(),
@@ -209,12 +212,21 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
         add_debug_server_preamble(host, window, &mut config, port);
     }
     let exception_classes = server_port.and_then(|port| exception_class_backend(host, window, port));
+    // Attaching to a running program must not truncate its existing Run log.
+    if config.request == "launch"
+        && let Some(path) = output_file.filter(|path| !path.as_os_str().is_empty())
+    {
+        let root = project.root.clone();
+        let file = host.blocking(move || ide_run::open_console_output(&root, &path)).await?;
+        window_sink = output::tee_console(window_sink, file);
+    }
+    let (sink, flush_output) = output::coalescing_sink(window_sink.clone());
+    let owner = SessionOwner::new(host.owner_window(label), sink);
     let result = host.debugger.start_with_cancel(config, owner, custom, exception_classes, cancel).await;
     flush_output();
     if let Ok(id) = &result {
-        let sink = host.window_sink(label);
         for note in &agents.notes {
-            sink.emit(ide_core::IdeEvent::Debug {
+            window_sink.emit(ide_core::IdeEvent::Debug {
                 session: *id,
                 event: ide_core::event::DebugEvent::Output { category: "console".into(), output: format!("{note}\n") },
             });

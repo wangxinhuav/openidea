@@ -1,6 +1,8 @@
 /** Branch context menu shared by the Branches popup and the Git Log Branches pane (IDEA's Git.Branch actions). */
 import type { Branch } from "@/bindings";
 import { executeAction } from "@/platform/actions";
+import { openExternalUrl } from "@/platform/openUrl";
+import { splitBranchNote } from "./BranchNotes";
 import { showContextMenu, useContextMenuStore, type MenuItem } from "@/ui";
 import { isGitActionArgument } from "@/workbench/gitActions";
 import { isFavoriteBranch } from "./branches";
@@ -183,6 +185,19 @@ export function branchMenu(
     return b.current ? [favoriteItem] : [{ label: "Switch", run: run(() => checkoutBranch(b)) }, favoriteItem];
   }
   const extensionItems = gitBranchContextActions(b, repo ? [repo] : [], done);
+  const { link } = splitBranchNote(b.description);
+  const noteItems: MenuItem[] = b.remote
+    ? []
+    : [
+        { label: "Edit Branch Note…", run: run(() => executeAction("vcs.editBranchNote", { repo, name: b.name })) },
+        {
+          label: "Branch development record",
+          run: run(() => executeAction("vcs.branchRecord", { repo, name: b.name })),
+        },
+        ...(link
+          ? [{ label: "Open Requirement Link", hint: new URL(link).hostname, run: run(() => openExternalUrl(link)) }]
+          : []),
+      ];
   const newWorktree = worktreeMenuItem(b, run);
   // Update Selected acts on every selected local branch, each in its own repository.
   const updating = !!useVcs.getState().remoteBusy;
@@ -225,6 +240,7 @@ export function branchMenu(
       ...trackedActions,
       { kind: "separator" },
       { label: "Rename…", run: run(() => renameBranch(b)) },
+      ...noteItems,
       copyBranchNameItem(b.name, selected, done),
       favoriteItem,
       history,
@@ -282,6 +298,7 @@ export function branchMenu(
   items.push(
     { kind: "separator" },
     ...(b.remote ? [] : [{ label: "Rename…", run: run(() => renameBranch(b)) }]),
+    ...noteItems,
     copyBranchNameItem(b.name, selected, done),
     favoriteItem,
     {
@@ -387,6 +404,20 @@ export function commonBranchMenu(
     run: run(() => newBranchInRepos(roots, b)),
   };
   const rename: MenuItem = { label: "Rename…", run: run(() => renameInRepos(b.name, roots, b.upstream)) };
+  const note: MenuItem = {
+    label: "Edit Branch Note…",
+    submenu: roots.map((repo) => ({
+      label: repo,
+      run: run(() => executeAction("vcs.editBranchNote", { repo, name: b.name })),
+    })),
+  };
+  const record: MenuItem = {
+    label: "Branch development record",
+    submenu: roots.map((repo) => ({
+      label: repo,
+      run: run(() => executeAction("vcs.branchRecord", { repo, name: b.name })),
+    })),
+  };
   const worktreeDiff = worktreeDiffItem(branchRef(b.name, b.remote), b.name, run, roots);
   const update: MenuItem = {
     label: "Update",
@@ -408,6 +439,8 @@ export function commonBranchMenu(
       pushBranchItem(b.name, run, roots),
       { kind: "separator" },
       rename,
+      note,
+      record,
       copyBranchNameItem(b.name, selected, done),
       ...extensionItems,
     ];
@@ -476,6 +509,8 @@ export function commonBranchMenu(
       pushBranchItem(b.name, run, roots),
       { kind: "separator" },
       rename,
+      note,
+      record,
       copyBranchNameItem(b.name, selected, done),
       {
         label: "Delete",

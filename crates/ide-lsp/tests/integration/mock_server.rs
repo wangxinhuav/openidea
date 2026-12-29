@@ -10009,6 +10009,7 @@ async fn spring_configuration_navigation_asks_java_analyzer_for_its_files() {
     let found = h.mgr.goto(doc, Pos::new(1, 4), GotoKind::Definition).await.unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].range.start, Pos::new(6, 16));
+    assert!(s.requested("textDocument/references").is_empty());
     let opened = s.notified("textDocument/didOpen");
     let sent = opened.iter().find(|v| v["textDocument"]["uri"] == uri_of(&yaml)).expect("opened on java-analyzer");
     assert_eq!(sent["textDocument"]["text"], "app:\n  timeout: 5\n");
@@ -10085,6 +10086,123 @@ async fn open_spring_yaml(h: &Harness) -> (DocId, PathBuf) {
 
 fn notified_for(s: &MockState, path: &Path, method: &str) -> usize {
     s.notified(method).iter().filter(|v| v["textDocument"]["uri"] == uri_of(path)).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spring_configuration_navigation_finds_placeholders_in_any_java_string() {
+    let h = harness_for("java", "java", &[("java-analyzer", incremental_caps())], &[]);
+    let seen = grep_candidates(&h);
+    let module = h.root.join("review");
+    std::fs::create_dir_all(module.join("nested")).unwrap();
+    for root in [&h.root, &module, &module.join("nested")] {
+        std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
+        std::fs::write(root.join("Other.java"), r#"class Other { String s = "${feign.pmSys}"; }"#).unwrap();
+    }
+    let client = module.join("SysBaseService.java");
+    let line = r#"@FeignClient(name = "${feign.pmSys}", url = "${feign.pmSys}")"#;
+    std::fs::write(&client, format!("{line}\ninterface SysBaseService {{}}")).unwrap();
+    let java = r#"// ${feign.pmSys}
+@Custom("前😀${feign.pmSys:local}")
+class Demo {
+    String text = "${feign.pmSys2} ${feign.pmSys.url} feign.pmSys";
+    String other = "${fallback:${feign.pmSys}}";
+    /* "${feign.pmSys}" */
+}"#;
+    let (_, demo) = h.open("review/Demo.java", java);
+    std::fs::write(&demo, "// stale on disk: ${feign.pmSys}").unwrap();
+    h.wait_status("java-analyzer", ServerStatus::Ready).await;
+    let s = h.launcher.state("java-analyzer");
+    s.respond("textDocument/definition", Value::Null);
+    s.respond("textDocument/references", json!([]));
+    let doc = DocId::next();
+    let yaml = module.join("application-preprod.yml");
+    h.mgr.did_open(doc, &yaml, &LanguageId::new("yaml"), 1, "feign:\n  pmSys: test\n");
+    let pos = Pos::new(1, 2);
+    let found = h.mgr.goto(doc, pos, GotoKind::Definition).await.unwrap();
+    assert_eq!(found.len(), 5, "{found:?}");
+    assert_eq!(seen.lock()[0].root, module);
+    let starts =
+        |path: &Path| found.iter().filter(|l| l.path.as_ref() == path).map(|l| l.range.start).collect::<Vec<_>>();
+    assert_eq!(starts(&client), [Pos::new(0, 23), Pos::new(0, 47)]);
+    assert_eq!(starts(&demo), [Pos::new(1, 14), Pos::new(4, 33)]);
+    assert!(found.iter().all(|l| l.range.end.col - l.range.start.col == 11));
+    let refs = h.mgr.references_streaming(doc, pos, false, true, true, Default::default(), None).await.unwrap();
+    assert_eq!(refs.locations, found);
+    s.respond(
+        "textDocument/references",
+        json!([{"uri": uri_of(&client), "range": {
+            "start": {"line": 0, "character": 23}, "end": {"line": 0, "character": 34}
+        }}]),
+    );
+    assert_eq!(h.mgr.goto(doc, pos, GotoKind::Definition).await.unwrap().len(), 5);
+    s.respond("textDocument/definition", app_props_field(&h));
+    let bound = h.mgr.goto(doc, pos, GotoKind::Definition).await.unwrap();
+    assert_eq!(bound.len(), 1);
+    assert!(bound[0].path.ends_with("AppProps.java"));
+    assert_eq!(seen.lock().len(), 3);
+    h.mgr.shutdown_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spring_configuration_navigation_falls_back_to_java_value_references() {
+    let h = harness_for("java", "java", &[("java-analyzer", incremental_caps())], &[]);
+    let s = h.launcher.state("java-analyzer");
+    let (doc, yaml) = open_spring_yaml(&h).await;
+    let pos = Pos::new(1, 2);
+    let location = |path: &Path, line: u32| {
+        json!({"uri": uri_of(path), "range": {
+            "start": {"line": line, "character": 2}, "end": {"line": line, "character": 9}}})
+    };
+    let java = h.root.join("Uses.java");
+    s.respond("textDocument/definition", Value::Null);
+    s.respond("textDocument/references", json!([location(&yaml, 1), location(&java, 3)]));
+    let found = h.mgr.goto(doc, pos, GotoKind::Definition).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].range.start, Pos::new(3, 2));
+    let refs = &s.requested("textDocument/references")[0];
+    assert_eq!(refs["textDocument"]["uri"], uri_of(&yaml));
+    assert_eq!(refs["position"], json!({"line": 1, "character": 2}));
+    assert_eq!(refs["context"]["includeDeclaration"], false);
+    assert_eq!(notified_for(&s, &yaml, "textDocument/didOpen"), 1);
+
+    s.respond("textDocument/definition", json!([]));
+    s.respond(
+        "textDocument/references",
+        json!([
+            location(&java, 3),
+            location(&java, 8),
+            location(&java, 3),
+            location(&h.root.join("application-test.yml"), 1)
+        ]),
+    );
+    let found = h.mgr.goto(doc, pos, GotoKind::Definition).await.unwrap();
+    assert_eq!(found.iter().map(|l| l.range.start.line).collect::<Vec<_>>(), [3, 8]);
+    h.mgr.shutdown_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spring_configuration_navigation_leaves_unbound_keys_to_yaml() {
+    for references in [false, true] {
+        let mut caps = incremental_caps();
+        caps["referencesProvider"] = json!(references);
+        let ja = [("java-analyzer", caps)];
+        let yaml_ls = [("yaml-ls", incremental_caps())];
+        let h = harness_languages(&[("java", "java", &ja), ("yaml", "yml", &yaml_ls)], |_| {});
+        let (doc, yaml) = open_spring_yaml(&h).await;
+        h.wait_status("yaml-ls", ServerStatus::Ready).await;
+        let s = h.launcher.state("java-analyzer");
+        s.respond("textDocument/definition", Value::Null);
+        let key = json!({"uri": uri_of(&yaml), "range": {
+            "start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 9}}});
+        s.respond("textDocument/references", json!([key]));
+        let native = h.launcher.state("yaml-ls");
+        native.respond("textDocument/definition", key);
+        let found = h.mgr.goto(doc, Pos::new(1, 2), GotoKind::Definition).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(native.requested("textDocument/definition").len(), 1);
+        assert_eq!(s.requested("textDocument/references").len(), usize::from(references));
+        h.mgr.shutdown_all().await;
+    }
 }
 
 /// Navigation left out of java-analyzer's features is not asked of it.

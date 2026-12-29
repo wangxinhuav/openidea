@@ -25,6 +25,59 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+#[test]
+fn branch_record_preserves_start_and_tracks_only_direct_merges() {
+    let f = Fixture::new();
+    f.write("App.java", "class App {}");
+    let start = f.commit_all("initial");
+    let repo = f.repo();
+    repo.create_branch("feature/orders", None, true).unwrap();
+    let record = repo.branch_record("feature/orders").unwrap();
+    assert_eq!(record.source.as_deref(), Some("refs/heads/main"));
+    assert_eq!(record.start.as_deref(), Some(start.as_str()));
+    assert!(!record.inferred);
+    repo.save_branch_record("feature/orders", "订单").unwrap();
+    f.git(&["switch", "-c", "other"]);
+    f.write("change.sql", "alter table orders add name text;");
+    let side = f.commit_all("migration");
+    f.git(&["switch", "feature/orders"]);
+    f.git(&["merge", "--no-ff", "--no-edit", "other"]);
+    f.git(&["branch", "-m", "feature/renamed"]);
+    let history = repo.branch_history("feature/renamed", Some("refs/heads/main")).unwrap();
+    assert_eq!(history.merges.len(), 1);
+    assert_eq!(history.merges[0].parents, [side]);
+    assert_eq!(history.base.as_deref(), Some(start.as_str()));
+    assert_eq!(history.commits, 2);
+    assert_eq!(repo.branch_record("feature/renamed").unwrap().data.as_deref(), Some("订单"));
+    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    repo.create_branch("feature/orders", Some("refs/heads/main"), false).unwrap();
+    let new = repo.branch_record("feature/orders").unwrap();
+    assert_eq!(new.source.as_deref(), Some("refs/heads/main"));
+    assert!(new.data.is_none());
+}
+
+#[test]
+fn branch_record_recovers_old_checkouts_and_fast_forwards() {
+    let f = Fixture::new();
+    f.write("README", "base");
+    let start = f.commit_all("initial");
+    f.git(&["switch", "-c", "legacy"]);
+    let repo = f.repo();
+    let record = repo.branch_record("legacy").unwrap();
+    assert!(record.inferred);
+    assert_eq!(record.source.as_deref(), Some("refs/heads/main"));
+    assert_eq!(record.start.as_deref(), Some(start.as_str()));
+    f.git(&["switch", "-c", "topic"]);
+    f.write("new", "file");
+    f.commit_all("new");
+    f.git(&["switch", "legacy"]);
+    f.git(&["merge", "--ff-only", "topic"]);
+    let history = repo.branch_history("legacy", None).unwrap();
+    assert_eq!(history.merges.len(), 1);
+    assert!(history.merges[0].fast_forward);
+    assert_eq!(history.merges[0].subject, "topic");
+}
+
 fn configure(dir: &Path) {
     for (k, v) in [
         ("user.name", "Test User"),
@@ -1128,6 +1181,29 @@ fn file_at_in_a_blobless_clone() {
     repo.set_execution_allowed(true);
     // v1's blob was never fetched; reading it fetches it on demand.
     assert_eq!(repo.file_at(&clone.join("f.txt"), Some(&c1), encoding_rs::UTF_8).unwrap().as_deref(), Some("v1\n"));
+}
+
+#[test]
+fn branch_notes_are_local_multiline_and_follow_renames() {
+    let fx = Fixture::new();
+    fx.write("a", "a\n");
+    fx.commit_all("a");
+    fx.git(&["branch", "feature/REQ.42"]);
+    let repo = fx.repo();
+    let note = "订单批量退款\nhttps://example.com/REQ-42";
+    assert!(repo.set_branch_description("missing", note).is_err());
+    assert!(repo.branches().unwrap().iter().all(|b| b.description.is_none()));
+    repo.set_branch_description("feature/REQ.42", note).unwrap();
+    assert_eq!(fx.git(&["config", "--local", "--get", "branch.feature/REQ.42.description"]).trim(), note);
+    let read = |name: &str| repo.branches().unwrap().into_iter().find(|b| b.name == name).unwrap().description;
+    assert_eq!(read("feature/REQ.42").as_deref(), Some(note));
+    assert_eq!(read("main"), None);
+    repo.rename_branch("feature/REQ.42", "refund", false).unwrap();
+    assert_eq!(read("refund").as_deref(), Some(note));
+    repo.set_branch_description("refund", "updated").unwrap();
+    assert_eq!(read("refund").as_deref(), Some("updated"));
+    repo.set_branch_description("refund", "").unwrap();
+    assert_eq!(read("refund"), None);
 }
 
 #[test]

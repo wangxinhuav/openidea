@@ -8,6 +8,7 @@ import {
   defaultFolderOpen,
   favoritesInAny,
   isFavoriteBranch,
+  matchBranch,
   popupActionLabel,
   preferredMatch,
   prefixTreeRows,
@@ -101,6 +102,7 @@ export function branchRepositoryRoots(
 
 export interface CommonBranch {
   name: string;
+  description?: string;
   remote: boolean;
   /** Checked out in every repository. */
   current: boolean;
@@ -129,6 +131,9 @@ export function commonBranches(
       return [
         {
           name: b.name,
+          ...(b.description && members.every((m) => m.description === b.description)
+            ? { description: b.description }
+            : {}),
           remote: b.remote,
           current: members.every((x) => x.current),
           favorite: isFavoriteBranch(b, favorites),
@@ -266,7 +271,7 @@ export function buildMultiRepoRows({
   ): RepoRow[] => {
     const repoFavorites = favorites(repo.root);
     const items = list.flatMap((b): PrefixItem<Branch>[] => {
-      const m = match(b.name);
+      const m = matchBranch(b, q);
       return m === false
         ? []
         : [{ item: b, name: b.name, matches: m, pinned: b.current || isFavoriteBranch(b, repoFavorites) }];
@@ -302,7 +307,7 @@ export function buildMultiRepoRows({
   };
   const commonRows = (list: readonly CommonBranchMatch[], kind: "local" | "remote"): RepoRow[] => {
     const items = list.flatMap((b): PrefixItem<CommonBranchMatch>[] => {
-      const m = match(b.name);
+      const m = matchBranch(b, q);
       return m === false ? [] : [{ item: b, name: b.name, matches: m, pinned: b.current || b.favorite }];
     });
     return prefixTreeRows(items, {
@@ -356,7 +361,11 @@ export function buildMultiRepoRows({
           ),
         )
       : { local: [], remote: [] };
-    shown = new Set([...common.local, ...common.remote].map((b) => `${b.remote}:${b.name}`));
+    shown = new Set(
+      [...common.local, ...common.remote]
+        .filter((b) => !q || matchBranch(b, q) !== false)
+        .map((b) => `${b.remote}:${b.name}`),
+    );
     group(groups, "common:local", tx("Common Local Branches"), commonRows(common.local, "local"), true);
     group(groups, "common:remote", tx("Common Remote Branches"), commonRows(common.remote, "remote"), false);
   } else if (currentRepo) {

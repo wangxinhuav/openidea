@@ -350,13 +350,25 @@ export async function locationItems(
 ): Promise<ListPopupItem[]> {
   const files = await readManyFileLines(locs.map((l) => l.path));
   const root = useProject.getState().project?.root ?? "";
-  const names = locs.map((l) => targetLabel(files.get(l.path)?.[l.range.start.line] ?? "", l.range.start.col));
+  const placeholders = new Set<number>();
+  const names = locs.map((l, i) => {
+    const { line, col } = l.range.start;
+    const source = files.get(l.path)?.[line] ?? "";
+    // Two arguments on the same line can refer to the same property.
+    if (l.path.endsWith(".java") && col >= 2 && source.slice(col - 2, col) === "${") {
+      placeholders.add(i);
+      const argument = /([\w$]+)\s*=\s*"$/.exec(source.slice(0, col - 2))?.[1];
+      if (argument) return argument;
+    }
+    return targetLabel(source, col);
+  });
   const [indexed, interfaces] = await Promise.all([
     indexContainers(locs, names),
     markInterfaces ? interfaceFlags(locs) : Promise.resolve([] as boolean[]),
   ]);
   const rows = locs.map((l, i) => {
-    const where = chooserWhere(root, l.path, l.range.start.line + 1);
+    const path = chooserWhere(root, l.path, l.range.start.line + 1);
+    const where = placeholders.has(i) ? `${path}:${l.range.start.col + 1}` : path;
     // Index symbols carry their container; server targets take the index's answer or the enclosing type.
     const indexSymbol = !!(l.kind && l.name);
     const label = indexSymbol ? l.name! : (l.name ?? names[i] ?? basename(l.path));

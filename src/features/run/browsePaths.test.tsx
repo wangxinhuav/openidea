@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const open = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open }));
+const { open, save } = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open, save }));
 vi.mock("@/platform/ipc", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/platform/ipc")>()),
   isTauri: () => true,
@@ -49,6 +49,27 @@ describe("Environment variables", () => {
 });
 
 describe("path fields", () => {
+  it("chooses a console output destination and keeps the current path on cancel", async () => {
+    useProject.setState({ project: { root: "D:/work/app" } as never });
+    const onChange = vi.fn();
+    const app = { ...config, outputFile: "logs/app.log" };
+    render(<ConfigForm config={app} all={[]} type={undefined} errors={{}} onChange={onChange} modifyRequest={0} />);
+    const browse = screen.getByRole("button", { name: "Browse for console output file" });
+    save
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("D:\\work\\app\\logs\\运行.log")
+      .mockResolvedValueOnce("E:\\logs\\app.log");
+    fireEvent.click(browse);
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "D:/work/app/logs/app.log" })),
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(browse);
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...app, outputFile: "logs/运行.log" }));
+    fireEvent.click(browse);
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ ...app, outputFile: "E:/logs/app.log" }));
+  });
+
   it("pick the working directory relative to the project root", async () => {
     useProject.setState({ project: { root: "/work/app" } as never });
     open.mockResolvedValue("/work/app/server");
@@ -85,11 +106,13 @@ describe("in a remote window", () => {
     const choose = vi
       .fn()
       .mockResolvedValueOnce(["/srv/app/.env.remote", "/srv/app/config/dev.env"])
-      .mockResolvedValueOnce(["/srv/app/server"]);
+      .mockResolvedValueOnce(["/srv/app/server"])
+      .mockResolvedValueOnce(["/srv/app/logs/server.log"]);
     const unregister = registerHostPathChooser(choose);
     useRemote.setState({ session: { root: "/srv/app", os: "linux", commands: [] } as never });
     useProject.setState({ project: { root: "/srv/app" } as never });
     open.mockClear();
+    save.mockClear();
     try {
       const onChange = vi.fn();
       render(
@@ -105,6 +128,14 @@ describe("in a remote window", () => {
       fireEvent.click(screen.getAllByRole("button", { name: "Browse…" })[0]!);
       await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ cwd: "server" })));
       expect(choose).toHaveBeenLastCalledWith(expect.objectContaining({ directory: true }));
+      fireEvent.click(screen.getByRole("button", { name: /Modify options/ }));
+      fireEvent.click(await screen.findByText("Save console output to file"));
+      fireEvent.click(screen.getByRole("button", { name: "Browse for console output file" }));
+      await waitFor(() =>
+        expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ outputFile: "logs/server.log" })),
+      );
+      expect(choose).toHaveBeenLastCalledWith(expect.objectContaining({ save: true, defaultPath: "/srv/app" }));
+      expect(save).not.toHaveBeenCalled();
       expect(open).not.toHaveBeenCalled();
     } finally {
       unregister();

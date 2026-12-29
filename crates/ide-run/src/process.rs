@@ -519,21 +519,25 @@ pub(crate) fn resolve_launch_executable(root: &Path, config: &RunConfig, command
     Ok(program)
 }
 
-/// "Save console output to file": everything shown in the console is also written to `path`.
-fn tee_output(path: &Path, on_output: OutputFn) -> IdeResult<OutputFn> {
+/// Run and Debug resolve the console file from the project root, independently of the program's cwd.
+pub fn open_console_output(root: &Path, file: &Path) -> IdeResult<std::fs::File> {
+    let path = resolve_cwd(root, Some(file));
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let file = std::fs::File::create(path)
-        .map_err(|e| IdeError::invalid(format!("cannot write console output to {}: {e}", path.display())))?;
+    std::fs::File::create(&path)
+        .map_err(|e| IdeError::invalid(format!("cannot write console output to {}: {e}", path.display())))
+}
+
+fn tee_output(file: std::fs::File, on_output: OutputFn) -> OutputFn {
     let file = Mutex::new(std::io::LineWriter::new(file));
-    Ok(Arc::new(move |chunk: OutputChunk| {
+    Arc::new(move |chunk: OutputChunk| {
         let text = match &chunk {
             OutputChunk::Stdout { text } | OutputChunk::Stderr { text } | OutputChunk::System { text } => text,
         };
         let _ = file.lock().write_all(text.as_bytes());
         on_output(chunk);
-    }))
+    })
 }
 
 fn resolve_cwd(root: &Path, cwd: Option<&Path>) -> PathBuf {
@@ -654,7 +658,7 @@ impl ProcessManager {
         }
         let on_output: OutputFn = Arc::from(on_output);
         let on_output = match extras.output_file.as_deref() {
-            Some(file) => tee_output(&resolve_cwd(root, Some(Path::new(file))), on_output)?,
+            Some(file) => tee_output(open_console_output(root, Path::new(file))?, on_output),
             None => on_output,
         };
         let stop = if let Some(direct) = options.direct_stop.clone() {

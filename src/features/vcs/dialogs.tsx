@@ -68,6 +68,7 @@ export interface PromptOptions {
   validateInitial?: boolean;
   /** Optional checkbox below the field. */
   checkbox?: { label: string; initial: boolean };
+  extra?: ReactNode;
   overwriteBranch?: (value: string, scope?: string) => boolean;
   scope?: { label: string; initial: string; options: readonly SelectOption[] };
   /** Branch name prefixes in the order the New Branch dialog should suggest them. */
@@ -275,6 +276,7 @@ function PromptDialog(props: PromptOptions & { onDone: (r: PromptResult | null) 
             />
           </>
         )}
+        {props.extra}
         {errorId && (
           <div id={errorId} className={styles.error}>
             {error}

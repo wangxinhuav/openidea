@@ -45,7 +45,9 @@ export const revealAnchor = ViewPlugin.fromClass(
     private scheduled = false;
     /** A height changed while an offset measurement was pending: that reading is stale. */
     private heightChangedSinceCapture = false;
-    private readonly release = () => {
+    private readonly release = (event?: Event) => {
+      // A held navigation modifier can repeat in the newly focused editor while code vision loads.
+      if (event instanceof KeyboardEvent && ["Control", "Meta", "Shift", "Alt"].includes(event.key)) return;
       this.pin = null;
     };
     private readonly events = ["wheel", "mousedown", "touchstart", "keydown"] as const;

@@ -1098,7 +1098,8 @@ export async function startSession(
     const adapterStarted = performance.now();
     const pending = { name: launch.name, runConfig: options.runConfig, preparation: options.preparation?.id };
     pendingConfigs.push(pending);
-    const id = await (options.start?.() ?? call(commands.debugStart(launch))).finally(() => {
+    const outputFile = launch.request === "launch" ? (options.runConfig?.outputFile ?? null) : null;
+    const id = await (options.start?.() ?? call(commands.debugStart(launch, outputFile))).finally(() => {
       // Its session took the entry when it was announced, unless it never was.
       const at = pendingConfigs.indexOf(pending);
       if (at >= 0) pendingConfigs.splice(at, 1);

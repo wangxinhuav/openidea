@@ -60,6 +60,11 @@ const JAVA_ANALYZER: &str = "java-analyzer";
 /// file's own servers past a Ctrl-hover probe's budget.
 const JAVA_ANALYZER_TIMEOUT: Duration = Duration::from_secs(2);
 
+enum JavaTargets {
+    Definition(Vec<Location>),
+    References(Vec<Location>),
+}
+
 /// Spring Boot's configuration files, as java-analyzer recognizes them.
 fn spring_configuration_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
@@ -196,40 +201,66 @@ impl LspManager {
         if config && key.is_none() {
             return Ok(None);
         }
-        if config {
+        let module = if config {
             // Avoid starting a JVM for unrelated YAML (CI, Kubernetes, etc.).
             let path = snap.path.clone();
             let root = self.project_root.clone();
-            let java_project = tokio::task::spawn_blocking(move || {
-                path.ancestors().take_while(|p| p.starts_with(&root)).any(|p| {
-                    ["pom.xml", "build.gradle", "build.gradle.kts", ".classpath"]
-                        .iter()
-                        .any(|name| p.join(name).is_file())
-                })
+            let module = tokio::task::spawn_blocking(move || {
+                path.ancestors()
+                    .skip(1)
+                    .take_while(|p| p.starts_with(&root))
+                    .find(|p| {
+                        ["pom.xml", "build.gradle", "build.gradle.kts", ".classpath"]
+                            .iter()
+                            .any(|name| p.join(name).is_file())
+                    })
+                    .map(Path::to_path_buf)
             })
             .await
-            .unwrap_or(false);
-            if !java_project {
-                return Ok(None);
+            .unwrap_or_default();
+            let Some(module) = module else { return Ok(None) };
+            Some(module)
+        } else {
+            None
+        };
+        let spring_key = config && placeholder.is_none() && spring_configuration_file(&snap.path);
+        let native = if spring_key {
+            self.java_analyzer_configuration(snap, pos, usages, include_declaration, cancel).await?
+        } else {
+            None
+        };
+        let mut result = match native {
+            Some(JavaTargets::Definition(locations)) => {
+                return Ok(Some(References { locations, ..Default::default() }));
+            }
+            Some(JavaTargets::References(locations)) => Some(References { locations, ..Default::default() }),
+            None => {
+                let root = placeholder.as_ref().and(module.as_deref());
+                match self.configuration_query(snap, pos, key.clone(), root, usages, include_declaration, cancel).await
+                {
+                    Err(e) if cancel.is_cancelled() || e.kind == ErrorKind::Cancelled => {
+                        return Err(IdeError::cancelled());
+                    }
+                    Err(e) => {
+                        tracing::debug!(
+                            "Configuration navigation unavailable; retaining native language navigation: {e}"
+                        );
+                        None
+                    }
+                    Ok(answer) => answer,
+                }
+            }
+        };
+        if spring_key && let (Some(root), Some(key)) = (module, key) {
+            let extra = self.java_placeholder_references(root, key, cancel).await?;
+            if !extra.locations.is_empty() {
+                let refs = result.get_or_insert_with(References::default);
+                refs.locations.extend(extra.locations);
+                refs.incomplete = refs.incomplete.or(extra.incomplete);
+                crate::convert::dedup_locations(&mut refs.locations);
             }
         }
-        if config
-            && placeholder.is_none()
-            && let Some(found) =
-                self.java_analyzer_configuration(snap, pos, usages, include_declaration, cancel).await?
-        {
-            return Ok(Some(found));
-        }
-        let result =
-            self.configuration_query(snap, pos, key, placeholder.is_some(), usages, include_declaration, cancel).await;
-        match result {
-            Err(e) if cancel.is_cancelled() || e.kind == ErrorKind::Cancelled => Err(IdeError::cancelled()),
-            Err(e) => {
-                tracing::debug!("Configuration navigation unavailable; retaining native language navigation: {e}");
-                Ok(None)
-            }
-            result => result,
-        }
+        Ok(result)
     }
 
     /// java-analyzer answers definition and references on Spring Boot configuration files
@@ -243,10 +274,7 @@ impl LspManager {
         usages: bool,
         include_declaration: bool,
         cancel: &CancellationToken,
-    ) -> IdeResult<Option<References>> {
-        if !spring_configuration_file(&snap.path) {
-            return Ok(None);
-        }
+    ) -> IdeResult<Option<JavaTargets>> {
         let Some(server) =
             self.servers_for(&LanguageId::new("java"), &snap.path).into_iter().find(|s| s.name == JAVA_ANALYZER)
         else {
@@ -274,30 +302,32 @@ impl LspManager {
             "context": { "includeDeclaration": include_declaration },
         });
         let conv = self.conv(enc);
-        let found = if usages {
-            self.call::<_, Option<Vec<lsp_types::Location>>>(
-                &target,
-                "textDocument/references",
-                params,
-                Some(cancel),
-                JAVA_ANALYZER_TIMEOUT,
-            )
-            .await
-            .map(|r| r.unwrap_or_default().iter().filter_map(|l| conv.location(l)).collect::<Vec<_>>())
-        } else {
-            self.call::<_, Option<lsp_types::GotoDefinitionResponse>>(
-                &target,
-                "textDocument/definition",
-                params,
-                Some(cancel),
-                JAVA_ANALYZER_TIMEOUT,
-            )
-            .await
-            .map(|r| r.map(|r| crate::convert::goto_response(&conv, r)).unwrap_or_default())
-        };
+        let started = Instant::now();
+        let found: IdeResult<_> = async {
+            if !usages {
+                let answer: Option<lsp_types::GotoDefinitionResponse> =
+                    self.call(&target, "textDocument/definition", &params, Some(cancel), JAVA_ANALYZER_TIMEOUT).await?;
+                let locations = answer.map(|r| crate::convert::goto_response(&conv, r)).unwrap_or_default();
+                if !locations.is_empty() || !target.caps().has("referencesProvider") {
+                    return Ok(JavaTargets::Definition(locations));
+                }
+            }
+            // java-analyzer reports @Value consumers only as references. Keep the same
+            // document open and share the Ctrl-hover budget with the definition request.
+            let remaining = JAVA_ANALYZER_TIMEOUT.saturating_sub(started.elapsed());
+            let refs: Option<Vec<lsp_types::Location>> =
+                self.call(&target, "textDocument/references", params, Some(cancel), remaining).await?;
+            let mut locations: Vec<_> = refs.unwrap_or_default().iter().filter_map(|l| conv.location(l)).collect();
+            if !usages {
+                locations.retain(|l| l.path.extension().is_some_and(|ext| ext == "java"));
+                crate::convert::dedup_locations(&mut locations);
+            }
+            Ok(JavaTargets::References(locations))
+        }
+        .await;
         drop(held);
-        let locations = match found {
-            Ok(locations) => locations,
+        let answer = match found {
+            Ok(answer) => answer,
             // A server withdrawing its answer (content modified) is not the user cancelling.
             Err(_) if cancel.is_cancelled() => return Err(IdeError::cancelled()),
             Err(e) => {
@@ -305,11 +335,82 @@ impl LspManager {
                 return Ok(None);
             }
         };
+        let locations = match &answer {
+            JavaTargets::Definition(locations) | JavaTargets::References(locations) => locations,
+        };
         if locations.is_empty() {
             return Ok(None);
         }
         self.note_virtual(&server, locations.iter().map(|l| l.uri.as_deref()));
-        Ok(Some(References { locations, ..Default::default() }))
+        Ok(Some(answer))
+    }
+
+    /// A Spring placeholder can occur in any Java string, including annotation
+    /// arguments that the language server does not index. Search only this module.
+    async fn java_placeholder_references(
+        &self,
+        root: PathBuf,
+        key: String,
+        cancel: &CancellationToken,
+    ) -> IdeResult<References> {
+        let Some(search) = self.candidates_hook.read().clone() else { return Ok(References::default()) };
+        let open: HashMap<_, _> = self
+            .docs
+            .lock()
+            .values()
+            .filter(|d| d.language.as_str() == "java" && d.canonical.starts_with(&root))
+            .map(|d| (d.canonical.clone(), d.text.clone()))
+            .collect();
+        let stop = cancel.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            let query = crate::CandidateQuery {
+                root,
+                // A bare key such as "name" can hit the file limit before any placeholders.
+                word: format!("{{{key}"),
+                languages: vec![LanguageId::new("java")],
+                limit: crate::MAX_CANDIDATES,
+                skip: Vec::new(),
+            };
+            let candidates = search(&query, &stop);
+            let mut result = References::default();
+            if candidates.limit_hit {
+                result.incomplete = Some(ReferencesIncomplete::TooManyFiles);
+            }
+            for path in candidates.files {
+                if stop.is_cancelled() {
+                    break;
+                }
+                if path.extension().is_none_or(|ext| ext != "java") || !in_module(&query.root, &path) {
+                    continue;
+                }
+                let disk;
+                let text = if let Some(doc) = open.get(&path) {
+                    doc.as_str()
+                } else if std::fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_BYTES)
+                    && let Ok(source) = std::fs::read_to_string(&path)
+                {
+                    disk = source;
+                    &disk
+                } else {
+                    result.incomplete = Some(ReferencesIncomplete::FilesSkipped);
+                    continue;
+                };
+                let ranges = java_placeholders(text, &key, &stop);
+                result.locations.extend(ranges.into_iter().map(|range| Location::file(path.clone(), range)));
+                if result.locations.len() >= MAX_FILES {
+                    result.locations.truncate(MAX_FILES);
+                    result.incomplete = Some(ReferencesIncomplete::TooManyFiles);
+                    break;
+                }
+            }
+            result
+        })
+        .await
+        .unwrap_or_default();
+        if cancel.is_cancelled() {
+            return Err(IdeError::cancelled());
+        }
+        Ok(found)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -318,7 +419,7 @@ impl LspManager {
         snap: &DocSnap,
         pos: Pos,
         key: Option<String>,
-        placeholder: bool,
+        placeholder_root: Option<&Path>,
         usages: bool,
         include_declaration: bool,
         cancel: &CancellationToken,
@@ -326,32 +427,12 @@ impl LspManager {
         // A `${name}` reference resolves from configuration files and Spring
         // XML without Java; those declarations are collected first so
         // navigation survives an unavailable or outdated Java extension.
-        let local = if placeholder {
+        let placeholder = placeholder_root.is_some();
+        let local = if let Some(root) = placeholder_root {
             let name = key.clone().unwrap_or_default();
-            let path = snap.path.clone();
-            let project_root = self.project_root.clone();
-            let root = tokio::task::spawn_blocking(move || {
-                path.parent()
-                    .into_iter()
-                    .flat_map(Path::ancestors)
-                    .take_while(|p| p.starts_with(&project_root))
-                    .find(|p| {
-                        ["pom.xml", "build.gradle", "build.gradle.kts", ".classpath"]
-                            .iter()
-                            .any(|name| p.join(name).is_file())
-                    })
-                    .map(Path::to_path_buf)
-                    .unwrap_or(project_root)
-            })
-            .await
-            .map_err(|_| IdeError::unavailable("configuration search worker stopped"))?;
             Some(
-                self.configuration_declarations(
-                    vec![Pattern { name, relaxed: true }],
-                    std::slice::from_ref(&root),
-                    cancel,
-                )
-                .await?,
+                self.configuration_declarations(vec![Pattern { name, relaxed: true }], &[root.to_path_buf()], cancel)
+                    .await?,
             )
         } else {
             None
@@ -465,6 +546,46 @@ impl LspManager {
             .await
             .map_err(|_| IdeError::unavailable("configuration search worker stopped"))
     }
+}
+
+fn java_placeholders(text: &str, key: &str, cancel: &CancellationToken) -> Vec<ide_core::Range> {
+    syntax()
+        .with_parsed(&LanguageId::new("java"), text, &|| cancel.is_cancelled(), |parsed| {
+            let root = parsed.tree.root_node();
+            let mut ranges = Vec::new();
+            let mut offset = 0;
+            let width = key.encode_utf16().count() as u32;
+            for (line_no, line) in text.split_inclusive('\n').enumerate() {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                for (at, _) in line.match_indices("${") {
+                    let start = at + 2;
+                    let Some(rest) = line[start..].strip_prefix(key) else { continue };
+                    if !rest.starts_with(['}', ':']) {
+                        continue;
+                    }
+                    let mut node = root.descendant_for_byte_range(offset + at, offset + start + key.len());
+                    while let Some(n) = node {
+                        if n.kind() == "string_literal" {
+                            if !text[offset + start + key.len()..n.end_byte()].contains('}') {
+                                break;
+                            }
+                            let col = line[..start].encode_utf16().count() as u32;
+                            ranges.push(ide_core::Range::new(
+                                Pos::new(line_no as u32, col),
+                                Pos::new(line_no as u32, col + width),
+                            ));
+                            break;
+                        }
+                        node = n.parent();
+                    }
+                }
+                offset += line.len();
+            }
+            ranges
+        })
+        .unwrap_or_default()
 }
 
 fn in_module(root: &Path, path: &Path) -> bool {

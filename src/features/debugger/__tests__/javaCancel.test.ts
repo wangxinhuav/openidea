@@ -149,8 +149,9 @@ it.each([
   expect(ipc.debugStart).not.toHaveBeenCalled();
 });
 
-it("keeps progress and the originating configuration when DAP takes over", async () => {
-  const starting = executeAction("debug.startConfig", config);
+it("keeps progress, the originating configuration and the console output path when DAP takes over", async () => {
+  const boot = { ...config, kind: "spring-boot", outputFile: "doc/card.log" };
+  const starting = executeAction("debug.startConfig", boot);
   await vi.waitFor(() => expect(ipc.javaResolveLaunch).toHaveBeenCalledOnce());
   respond({
     status: "ok",
@@ -167,7 +168,8 @@ it("keeps progress and the originating configuration when DAP takes over", async
   });
   await starting;
   expect(Object.keys(useDebug.getState().sessions)).toEqual(["42"]);
-  expect(useDebug.getState().sessions[42]).toMatchObject({ status: "running", runConfig: config });
+  expect(ipc.debugStart).toHaveBeenCalledWith(expect.objectContaining({ request: "launch" }), "doc/card.log");
+  expect(useDebug.getState().sessions[42]).toMatchObject({ status: "running", runConfig: boot });
   expect(
     useDebug
       .getState()

@@ -1689,6 +1689,7 @@ pub(crate) fn create_branch(
         args.extend(["--", name]);
     }
     args.extend(start);
+    let origin = previous_tip.is_none().then(|| crate::branch_record::source_ref(r, revision)).flatten();
     let checkout = match checkout {
         Some(options) => switch_with(r, name, args, options)?,
         None => {
@@ -1696,6 +1697,12 @@ pub(crate) fn create_branch(
             CheckoutOutcome::Done
         }
     };
+    if checkout.switched()
+        && previous_tip.is_none()
+        && let Err(error) = crate::branch_record::remember_creation(r, name, origin, &tip)
+    {
+        tracing::warn!(%error, "could not save the new branch's starting point");
+    }
     let created = checkout.switched().then_some(BranchCreation { tip, previous_tip });
     Ok(BranchCreationOutcome { checkout, created })
 }
@@ -2720,7 +2727,23 @@ pub(crate) fn branch_upstream(r: &Repo, branch: &str) -> Option<(String, String)
     (remote != ".").then_some((remote, name))
 }
 
-fn check_local_branch(r: &Repo, branch: &str) -> IdeResult<()> {
+pub(crate) fn set_branch_description(r: &Repo, branch: &str, description: &str) -> IdeResult<()> {
+    let branch = branch.trim();
+    check_local_branch(r, branch)?;
+    let key = format!("branch.{branch}.description");
+    if description.trim().is_empty() {
+        let args = ["config", "--local", "--unset-all", "--", &key];
+        let out = cli::run_raw(r.root(), &args, None)?;
+        if !matches!(out.code, Some(0 | 5)) {
+            return Err(cli::failure(&args, &out.stderr, &out.stdout, out.code));
+        }
+    } else {
+        run(r.root(), &["config", "--local", "--replace-all", "--", &key, description], None)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_local_branch(r: &Repo, branch: &str) -> IdeResult<()> {
     let branch = check_rev(branch)?;
     run(r.root(), &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")], None)
         .map(|_| ())

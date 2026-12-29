@@ -24,6 +24,7 @@ import { branchNamePrefixes, isFavoriteBranch, isProtectedBranch, pushRecent, sh
 import { showCommitRanges } from "./CompareBranches";
 import type { AffectedFiles } from "./LocalChangesReviewDialog";
 import { confirmDialog, promptText } from "./dialogs";
+import { BranchNoteFields } from "./BranchNotes";
 import { cleanUpBranchNameOnTyping } from "@/platform/gitRefName";
 import {
   errorMessage,
@@ -430,9 +431,11 @@ async function createBranch(
     scopes.filter(({ repo }) => !scope || scope === ALL_BRANCH_REPOS || repo === scope);
   const allPrefixes = branchNamePrefixes(scopes.flatMap(({ branches }) => branches));
   const repoPrefixes = new Map(scopes.map(({ repo, branches }) => [repo, branchNamePrefixes(branches)]));
+  let description = "";
   const r = await promptText({
     title: sourceName ? tx`Create New Branch from ${sourceName}` : "Create New Branch",
     label: "New branch name:",
+    extra: createElement(BranchNoteFields, { onChange: (value) => (description = value) }),
     labelPlacement: "inline",
     // Kept even when that branch exists (the current one always does): the user edits it.
     initial: preset?.suggestedName ?? suggestion,
@@ -518,11 +521,17 @@ async function createBranch(
   );
   const create = async (repo: string | null, batch: string | null) => {
     const expected = expectedTips.get(repo);
-    const attempt = (options: CheckoutOptions | null) => {
+    const attempt = async (options: CheckoutOptions | null) => {
       if (useProject.getState().project !== project) return undefined;
-      return call(
+      const outcome = await call(
         commands.vcsCreateBranch(repo, r.value, start, checkout, !!expected, expected ?? null, options, batch),
       );
+      if (outcome.created && description && useProject.getState().project === project) {
+        await runOp(tx("Save branch note"), () => call(commands.vcsSetBranchDescription(repo, r.value, description)), {
+          refresh: false,
+        });
+      }
+      return outcome;
     };
     if (!checkout) {
       return (

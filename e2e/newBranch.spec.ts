@@ -67,6 +67,64 @@ async function openNewBranchDialog(
   return { dialog, input };
 }
 
+test("saves a note and requirement URL only after creation succeeds", async ({ workbench: page }) => {
+  const { dialog, input } = await openNewBranchDialog(page);
+  await page.evaluate(() => {
+    window.__ipc.handlers.vcs_set_branch_description = () => null;
+  });
+  await input.fill("feature/42");
+  await dialog.getByLabel("Branch note").fill("批量退款");
+  await dialog.getByLabel("Requirement link").fill("https://example.org/REQ-42");
+  expect(await ipcCalls(page, "vcs_set_branch_description")).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect
+    .poll(() => ipcCalls(page, "vcs_set_branch_description"))
+    .toEqual([{ repo: ROOT, branch: "feature/42", description: "批量退款\nhttps://example.org/REQ-42" }]);
+});
+
+test("searches notes, previews an AI suggestion and preserves the requirement link", async ({ workbench: page }) => {
+  const { dialog } = await openNewBranchDialog(page);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.evaluate(async () => {
+    const h = window.__ipc.handlers;
+    const branches = h.vcs_branches!;
+    h.vcs_branches = () => [
+      ...(branches({}) as unknown[]),
+      { name: "orders", current: false, remote: false, description: "退款\nhttps://example.org/42" },
+    ];
+    h.vcs_log = () => [{ summary: "支持批量退款" }];
+    h.vcs_set_branch_description = () => null;
+    const services = "/src/workbench/contributions.ts";
+    const { provideAgentsService } = await import(/* @vite-ignore */ services);
+    provideAgentsService({ generateBranchNote: async (_: string, titles: string[]) => titles.join(", ") });
+    const store = "/src/features/vcs/store.ts";
+    const { loadBranches } = await import(/* @vite-ignore */ store);
+    await loadBranches();
+    const actions = "/src/platform/actions.ts";
+    const { executeAction } = await import(/* @vite-ignore */ actions);
+    await executeAction("vcs.branches");
+  });
+  const popup = page.getByRole("dialog", { name: "Git Branches" });
+  await popup.getByRole("textbox").fill("退款");
+  await popup.getByText("orders", { exact: true }).click();
+  await expect(page.getByText("Open Requirement Link", { exact: true })).toBeVisible();
+  await page.getByText("Edit Branch Note…", { exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Branch Note for orders" });
+  await edit.getByRole("button", { name: "Generate branch note with AI" }).click();
+  await expect(edit.getByText("支持批量退款")).toBeVisible();
+  await expect(edit.getByLabel("Branch note", { exact: true })).toHaveValue("退款");
+  expect(await ipcCalls(page, "vcs_set_branch_description")).toHaveLength(0);
+  expect(await ipcCalls(page, "vcs_log")).toContainEqual(
+    expect.objectContaining({ query: expect.objectContaining({ range: "refs/heads/main..refs/heads/orders" }) }),
+  );
+  await edit.getByRole("button", { name: "Use suggestion" }).click();
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeHidden();
+  expect(await ipcCalls(page, "vcs_set_branch_description")).toEqual([
+    { repo: ROOT, branch: "orders", description: "支持批量退款\nhttps://example.org/42" },
+  ]);
+});
+
 test("a typed space becomes a separator and Create stays enabled", async ({ workbench: page }) => {
   const { dialog, input } = await openNewBranchDialog(page);
   await input.fill("");
@@ -77,6 +135,7 @@ test("a typed space becomes a separator and Create stays enabled", async ({ work
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   const [call] = await ipcCalls(page, "vcs_create_branch");
   expect(call).toMatchObject({ name: "fix-login-redirect" });
+  expect(await ipcCalls(page, "vcs_set_branch_description")).toHaveLength(0);
 });
 
 test("overwrites a local branch only after explicitly opting in", async ({ workbench: page }) => {

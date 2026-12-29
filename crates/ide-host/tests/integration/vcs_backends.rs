@@ -72,6 +72,7 @@ impl Backend for Fake {
                 current: name == head,
                 upstream: None,
                 tracked_tip: None,
+                description: None,
                 ahead: 0,
                 behind: 0,
                 outgoing: None,

@@ -20,6 +20,8 @@ import {
 } from "@/workbench/contributions";
 import { annotationsShown, toggleAnnotations } from "./blame";
 import { showBranchesPopup } from "./BranchWidget";
+import { editBranchNote } from "./BranchNotes";
+import { useRecordTarget, type RecordTarget } from "./branchRecord";
 import { rebaseOntoBranch, type BranchRebaseTarget } from "./branchRebase";
 import {
   canCheckoutRevision,
@@ -1202,6 +1204,26 @@ export function registerVcsActions(): () => void {
       when: VCS,
       keywords: ["checkout", "git branches"],
       run: showBranchesPopup,
+    },
+    {
+      id: "vcs.branchRecord",
+      title: "Branch development record",
+      category: "Git",
+      icon: "todo",
+      when: VCS,
+      run: ({ arg }) => {
+        useRecordTarget.setState({ target: (arg as RecordTarget | undefined) ?? null });
+        selectGitTab("branchRecord");
+        showGitWindow();
+      },
+    },
+    {
+      id: "vcs.editBranchNote",
+      title: "Edit Branch Note…",
+      category: "Git",
+      when: VCS,
+      enabled: ({ arg }) => !!arg || !!useVcs.getState().branch?.head,
+      run: ({ arg }) => editBranchNote(arg as Parameters<typeof editBranchNote>[0]),
     },
     {
       id: "vcs.newBranch",

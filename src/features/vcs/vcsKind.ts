@@ -23,6 +23,7 @@ export const ANY_SUBVERSION = "vcsAnySvn == true";
 
 /** Git concepts: remotes, the index, rewriting history, tags, submodules, LFS. */
 const GIT_ONLY = new Set([
+  "vcs.editBranchNote",
   "vcs.push",
   "vcs.push.fetchAndReview",
   "vcs.pushTag",

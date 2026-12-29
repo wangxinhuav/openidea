@@ -10,6 +10,7 @@ const ROOT = "/dev/acme-api";
 
 interface StubBranch {
   name: string;
+  description?: string;
   current: boolean;
   remote: boolean;
   upstream: string | null;
@@ -20,9 +21,10 @@ interface StubBranch {
 }
 
 /** Installs a two-branch repository (`sd` checked out) and opens the Git Log on `HEAD`. */
-async function openLogOnSd(page: Page) {
+async function openLogOnSd(page: Page, description?: string) {
   await stubDesktop(page);
-  await page.evaluate(async (root) => {
+  const fixture = { root: ROOT, description };
+  await page.evaluate(async ({ root, description }) => {
     const h = window.__ipc.handlers;
     const commits = Array.from({ length: 6 }, (_, i) => ({
       id: i.toString(16).padStart(40, "0"),
@@ -39,6 +41,7 @@ async function openLogOnSd(page: Page) {
     let branches: StubBranch[] = [
       {
         name: "sd",
+        description,
         current: true,
         remote: false,
         upstream: null,
@@ -108,9 +111,19 @@ async function openLogOnSd(page: Page) {
     const actionsModule = "/src/platform/actions.ts";
     const { executeAction } = await import(/* @vite-ignore */ actionsModule);
     await executeAction("vcs.showLog");
-  }, ROOT);
+  }, fixture);
   await expect(page.getByRole("listbox", { name: "Commits" }).getByRole("option").first()).toBeVisible();
 }
+
+test("a long branch note leaves the current branch name visible in Git Log", async ({ workbench: page }) => {
+  const note = "调整项目创建和编辑时的必填校验。".repeat(30);
+  await openLogOnSd(page, note);
+  const row = page.getByRole("tree", { name: "Branches" }).getByRole("treeitem").filter({ hasText: note });
+  await expect(row).toHaveAttribute("title", note);
+  const name = row.getByText("sd", { exact: true });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
+});
 
 test("Maximize Commit Message opens one or several full messages and closes with Escape", async ({
   workbench: page,

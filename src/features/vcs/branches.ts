@@ -52,6 +52,11 @@ export const popupActionLabel = (action: PopupAction): string => (action.verbati
 
 export type BranchGroup = "recent" | "local" | "remote";
 
+export function matchBranch(b: { name: string; description?: string | null }, query: string) {
+  if (!query) return null;
+  return wordMatch(b.name, query) ?? (b.description?.toLowerCase().includes(query.toLowerCase()) ? null : false);
+}
+
 export type BranchRow =
   /** Section header; an empty label draws a separator. */
   | { type: "section"; key: string; label: string }
@@ -336,7 +341,7 @@ export function buildBranchRows(
   const tree: BranchRow[] = [];
   const pushGroup = (group: BranchGroup, label: string, list: readonly Branch[], byDefault: boolean) => {
     const items = list.flatMap((b): PrefixItem<Branch>[] => {
-      const m = match(b.name);
+      const m = matchBranch(b, q);
       return m === false
         ? []
         : [{ item: b, name: b.name, matches: m, pinned: b.current || isFavoriteBranch(b, favorites) }];
@@ -472,14 +477,14 @@ export function isTagLine(name: string | null | undefined): boolean {
  * name; a local branch also shows the branch it tracks there.
  */
 export function mergedRefTooltip(n: BranchTreeNode, nameOf: (root: string) => string): string | undefined {
-  if (!n.repos || n.repos.length < 2) return undefined;
+  if (!n.repos || n.repos.length < 2) return n.branch?.description ?? undefined;
   const local = n.branch && !n.branch.remote;
   return n.repos
     .map((root) => {
       const name = nameOf(root);
       if (!local) return name;
-      const upstream = n.branchesByRoot?.get(root)?.upstream;
-      return `${name}: ${n.ref} ${upstream ? `→ ${upstream}` : tx("(no tracking branch)")}`;
+      const { upstream, description } = n.branchesByRoot?.get(root) ?? {};
+      return `${name}: ${n.ref} ${upstream ? `→ ${upstream}` : tx("(no tracking branch)")}${description ? " · " + description : ""}`;
     })
     .sort((a, b) => a.localeCompare(b))
     .join("\n");
@@ -504,7 +509,12 @@ export function filterBranchTree(nodes: readonly BranchTreeNode[], query: string
   if (!q) return [...nodes];
   return nodes.flatMap((n): BranchTreeNode[] => {
     if (n.kind === "head") return [];
-    if (n.kind === "branch" || n.kind === "tag") return n.ref?.toLowerCase().includes(q) ? [n] : [];
+    if (n.kind === "branch" || n.kind === "tag") {
+      const notes = n.branchesByRoot ? [...n.branchesByRoot.values()] : [n.branch];
+      return n.ref?.toLowerCase().includes(q) || notes.some((b) => b?.description?.toLowerCase().includes(q))
+        ? [n]
+        : [];
+    }
     const children = filterBranchTree(n.children ?? [], q);
     return children.length ? [{ ...n, children }] : [];
   });

@@ -42,6 +42,18 @@ const branches = [
   b("origin/feature/order-paging"),
 ];
 
+it("finds local branches by note and requirement in the popup and log without highlighting the name", () => {
+  const refund = b("feature/42", { description: "批量退款\nhttps://example.com/REQ-42" });
+  const list = [b("main"), refund];
+  for (const query of ["退款", "req-42"]) {
+    const rows = buildBranchRows(list, [], query, []);
+    expect(rows.filter((r) => r.type === "branch")).toMatchObject([{ branch: refund, matches: null }]);
+    expect(rows[preferredBranchRow(rows, query)]).toMatchObject({ branch: refund });
+    const filtered = filterBranchTree(buildBranchTree(list, null, [], false), query);
+    expect(filtered.flatMap((r) => r.children ?? []).map((n) => n.ref)).toEqual([refund.name]);
+  }
+});
+
 const actions = [
   { id: "vcs.update", label: "Update Project…" },
   { id: "vcs.push", label: "Push…" },

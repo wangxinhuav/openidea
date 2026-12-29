@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Branch, BranchInfo, FileStatus, ProjectInfo, VcsRoot } from "@/bindings";
+import type { Branch_Serialize as Branch, BranchInfo, FileStatus, ProjectInfo, VcsRoot } from "@/bindings";
 import { commands, isTauri } from "@/platform/ipc";
 import { getContext } from "@/platform/context";
 import { useProject } from "@/platform/project";

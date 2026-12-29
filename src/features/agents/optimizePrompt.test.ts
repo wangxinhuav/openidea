@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentConfigOption, AgentTask } from "@/bindings";
+import type { AgentConfigOption, AgentProvider, AgentTask, ProjectInfo } from "@/bindings";
+import { useProject } from "@/platform/project";
 import {
   canOptimizePrompt,
   cancelOptimization,
+  generateBranchNote,
   registerOptimizer,
   MAX_OPTIMIZE_CHARS,
   optimizePrompt,
@@ -184,6 +186,34 @@ describe("optimizePrompt", () => {
     });
     unregister = registerOptimizer("t1", agent, () => true);
     updateComposer("t1", { text: "add logout" });
+  });
+
+  it("summarizes branch titles in a disposable read-only turn", async () => {
+    const { providers, draft } = useAgents.getState();
+    const { project } = useProject.getState();
+    try {
+      useProject.setState({ project: { root: "/p", trusted: true } as ProjectInfo });
+      useAgents.setState({
+        providers: [{ id: target.provider, installed: true, config: target.config } as AgentProvider],
+        draft: { ...draft, provider: target.provider, config: {} },
+      });
+      createdTask("ready", "  批量退款  ");
+      await expect(
+        generateBranchNote("orders", ["refund selected orders"], new AbortController().signal),
+      ).resolves.toBe("批量退款");
+      expect(backend.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ...agent,
+          ephemeral: true,
+          promptOptimization: true,
+          prompt: expect.objectContaining({ text: expect.stringContaining("refund selected orders") }),
+        }),
+      );
+      expect(backend.remove).toHaveBeenCalledOnce();
+    } finally {
+      useProject.setState({ project });
+      useAgents.setState({ providers, draft });
+    }
   });
 
   it("rewrites the draft with the composer's agent and removes the task", async () => {

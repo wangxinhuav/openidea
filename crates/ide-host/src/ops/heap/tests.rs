@@ -368,7 +368,7 @@ async fn capture_without_jvm_session_is_unavailable() {
         env: Default::default(),
         extra_json: Some(json!({"debugServer": format!("127.0.0.1:{port}"), "mode": "remote"}).to_string()),
     };
-    let session = crate::ops::debug::debug_start(&f.host, WINDOW, config).await.unwrap();
+    let session = crate::ops::debug::debug_start(&f.host, WINDOW, config, None).await.unwrap();
     let (progress, seen) = recorder();
     let result = debug_heap_capture(&f.host, WINDOW, session, RequestId(3), progress).await.unwrap();
     assert_eq!(

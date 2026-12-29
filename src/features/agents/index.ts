@@ -838,7 +838,14 @@ export function activate(): () => void {
   } catch (error) {
     console.warn("Read Aloud unavailable", error);
   }
-  provideAgentsService({ openTaskWithPrompt, confirmDiscardAutomationPrompt });
+  provideAgentsService({
+    openTaskWithPrompt,
+    confirmDiscardAutomationPrompt,
+    async generateBranchNote(branch, subjects, signal, changes) {
+      const { generateBranchNote } = await import("./optimizePrompt");
+      return generateBranchNote(branch, subjects, signal, changes);
+    },
+  });
   return () => {
     provideAgentsService(undefined);
     disposers.reverse().forEach((d) => d());

@@ -190,6 +190,16 @@ export function BranchWidget({ place = "toolbar" }: { place?: BranchWidgetPlace 
         <BranchSync behind={branch.behind} ahead={ahead} unfetched={!!pending} showCounts={false} onSelect={openSync} />
         {toolbar && <Icon name="chevron-down" size={16} className={styles.widgetChevron} />}
       </BarButton>
+      {toolbar && kind === "git" && branch.head && (
+        <BarButton
+          variant="title"
+          tooltip={tx("Branch development record")}
+          aria-label={tx("Branch development record")}
+          onClick={() => void executeAction("vcs.branchRecord", { repo: current, name: branch.head })}
+        >
+          <Icon name="todo" size={16} />
+        </BarButton>
+      )}
     </>
   );
 }
@@ -1205,7 +1215,12 @@ function RepoRowView({
       return <GroupRowView row={row} />;
     case "common":
       return (
-        <span className={styles.row} data-row-key={row.key} style={branchIndent(row.depth)} title={row.branch.name}>
+        <span
+          className={styles.row}
+          data-row-key={row.key}
+          style={branchIndent(row.depth)}
+          title={[row.branch.name, row.branch.description].filter(Boolean).join("\n")}
+        >
           <Icon
             name={row.branch.current ? "current-branch" : row.branch.favorite ? "star" : "branch"}
             size={14}
@@ -1223,6 +1238,9 @@ function RepoRowView({
             </span>
           )}
           {sync && <BranchSync {...sync} />}
+          {row.branch.description && (
+            <span className={styles.upstream}>{row.branch.description.split("\n", 1)[0]}</span>
+          )}
           <Icon name="chevron-right" size={10} className={styles.chevron} />
         </span>
       );
@@ -1307,7 +1325,12 @@ function BranchRowView({
   if (row.type !== "branch") return null;
   const b = row.branch;
   return (
-    <span className={styles.row} data-row-key={row.key} style={indent} title={b.name}>
+    <span
+      className={styles.row}
+      data-row-key={row.key}
+      style={indent}
+      title={[b.name, b.description].filter(Boolean).join("\n")}
+    >
       {b.current ? (
         <Icon name="current-branch" size={14} className={clsx(styles.rowIcon, styles.currentIcon)} />
       ) : (
@@ -1340,6 +1363,7 @@ function BranchRowView({
         </span>
       )}
       <BranchSync behind={b.behind} ahead={outgoingCount(b)} unfetched={!!pending} />
+      {b.description && <span className={styles.upstream}>{b.description.split("\n", 1)[0]}</span>}
       {!b.remote && b.upstream && (
         <span className={styles.upstream} title={b.upstream}>
           {b.upstream}

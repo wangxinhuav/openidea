@@ -1042,7 +1042,9 @@ vcs_block_history                            always             project_host bin
 vcs_block_history_revisions                  always             project_host bindings async
 vcs_block_history_revisions_at               always             project_host bindings async
 vcs_block_history_summary                    always             project_host bindings async
+vcs_branch_history                           trusted            project_host bindings async
 vcs_branch_info                              always             project_host bindings async
+vcs_branch_record                            trusted            project_host bindings async
 vcs_branches                                 always             project_host bindings async
 vcs_changelists_load                         always             project_host bindings async
 vcs_changelists_save                         trusted            project_host bindings sync
@@ -1147,7 +1149,9 @@ vcs_revision_files                           always             project_host bin
 vcs_reword                                   trusted            project_host bindings async
 vcs_rollback_submodules                      trusted            project_host bindings async
 vcs_roots                                    always             project_host bindings async
+vcs_save_branch_record                       trusted            project_host bindings async
 vcs_save_staged_text                         trusted            project_host bindings async
+vcs_set_branch_description                   trusted            project_host bindings async
 vcs_set_user_identity                        trusted            project_host bindings async
 vcs_set_worktree_locked                      trusted            project_host bindings async
 vcs_shelf_delete                             trusted            project_host bindings async

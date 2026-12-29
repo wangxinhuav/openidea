@@ -920,7 +920,7 @@ export const commands = {
 	debugSetVariable: (session: DebugSessionId, container: number, name: string, evaluateName: string | null, frameId: number | null, value: string) => typedError<Variable_Serialize, IdeError>(__TAURI_INVOKE("debug_set_variable", { session, container, name, evaluateName, frameId, value })),
 	debugStackTrace: (session: DebugSessionId, threadId: number) => typedError<StackFrame_Serialize[], IdeError>(__TAURI_INVOKE("debug_stack_trace", { session, threadId })),
 	/**  Starts a session owned by this window: its events (and those of child sessions) go here only. */
-	debugStart: (config: LaunchConfig) => typedError<DebugSessionId, IdeError>(__TAURI_INVOKE("debug_start", { config })),
+	debugStart: (config: LaunchConfig, outputFile: string | null) => typedError<DebugSessionId, IdeError>(__TAURI_INVOKE("debug_start", { config, outputFile })),
 	debugStep: (session: DebugSessionId, threadId: number, kind: StepKind) => typedError<null, IdeError>(__TAURI_INVOKE("debug_step", { session, threadId, kind })),
 	debugStepInTarget: (session: DebugSessionId, threadId: number, targetId: number) => typedError<null, IdeError>(__TAURI_INVOKE("debug_step_in_target", { session, threadId, targetId })),
 	/**  Smart Step Into: the calls on the current line of `frame_id`. */
@@ -3373,8 +3373,10 @@ export const commands = {
 	 *  (or all diffs for small selections/histories). Cancellable with `cancel_request(request)`.
 	 */
 	vcsBlockHistorySummary: (request: RequestId, path: string, text: string | null, lines: [number, number]) => typedError<BlockHistorySummary, IdeError>(__TAURI_INVOKE("vcs_block_history_summary", { request, path, text, lines })),
+	vcsBranchHistory: (repo: string | null, branch: string, base: string | null) => typedError<BranchHistory, IdeError>(__TAURI_INVOKE("vcs_branch_history", { repo, branch, base })),
 	vcsBranchInfo: (repo: string | null) => typedError<BranchInfo_Serialize, IdeError>(__TAURI_INVOKE("vcs_branch_info", { repo })),
-	vcsBranches: (repo: string | null) => typedError<Branch[], IdeError>(__TAURI_INVOKE("vcs_branches", { repo })),
+	vcsBranchRecord: (repo: string | null, branch: string) => typedError<BranchRecord, IdeError>(__TAURI_INVOKE("vcs_branch_record", { repo, branch })),
+	vcsBranches: (repo: string | null) => typedError<Branch_Serialize[], IdeError>(__TAURI_INVOKE("vcs_branches", { repo })),
 	vcsChangelistsLoad: () => typedError<ChangelistState, IdeError>(__TAURI_INVOKE("vcs_changelists_load")),
 	vcsChangelistsSave: (changelists: ChangelistState) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_changelists_save", { changelists })),
 	vcsCheckIncoming: (repo: string, request: RequestId) => typedError<IncomingRefsReport, IdeError>(__TAURI_INVOKE("vcs_check_incoming", { repo, request })),
@@ -3603,7 +3605,9 @@ export const commands = {
 	vcsRollbackSubmodules: (paths: string[], source: SubmoduleRollbackSource, restoreCheckout: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_rollback_submodules", { paths, source, restoreCheckout })),
 	/**  The project's repositories, the primary one first. */
 	vcsRoots: () => typedError<VcsRoot[], IdeError>(__TAURI_INVOKE("vcs_roots")),
+	vcsSaveBranchRecord: (repo: string | null, branch: string, data: string) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_save_branch_record", { repo, branch, data })),
 	vcsSaveStagedText: (path: string, version: string, text: string) => typedError<string, IdeError>(__TAURI_INVOKE("vcs_save_staged_text", { path, version, text })),
+	vcsSetBranchDescription: (repo: string | null, branch: string, description: string) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_set_branch_description", { repo, branch, description })),
 	/**
 	 *  Git User Name Is Not Defined: sets `user.name` / `user.email` for commits in the
 	 *  repository, or globally.
@@ -7552,19 +7556,7 @@ export type BootedSimulator = {
 	runtime: string,
 };
 
-export type Branch = {
-	name: string,
-	remote: boolean,
-	current: boolean,
-	upstream: string | null,
-	trackedTip?: TrackedTip | null,
-	ahead: number,
-	behind: number,
-	outgoing?: OutgoingCommits | null,
-	lastCommitMs: number | null,
-	/**  Tip commit id. */
-	commit?: string,
-};
+export type Branch = Branch_Serialize | Branch_Deserialize;
 
 /**  The branch tip before and after creation, used to roll back a partially successful operation. */
 export type BranchCreation = {
@@ -7576,6 +7568,14 @@ export type BranchCreationOutcome = {
 	checkout: CheckoutOutcome,
 	/**  Present once the branch was created, even if restoring local changes needs attention. */
 	created: BranchCreation | null,
+};
+
+export type BranchHistory = {
+	tip: string,
+	base: string | null,
+	commits: number,
+	merges: RecordedMerge[],
+	limited: boolean,
 };
 
 export type BranchInfo = BranchInfo_Serialize | BranchInfo_Deserialize;
@@ -7620,6 +7620,13 @@ export type BranchRebasePlan = {
 	onto: string,
 };
 
+export type BranchRecord = {
+	source: string | null,
+	start: string | null,
+	inferred: boolean,
+	data: string | null,
+};
+
 export type BranchUpdate = BranchUpdate_Serialize | BranchUpdate_Deserialize;
 
 /**  What Update Selected did to one local branch. */
@@ -7643,6 +7650,36 @@ export type BranchUpdate_Serialize = {
 	message: string | null,
 	/**  Linked worktree where the update was attempted. */
 	worktree?: IpcPath | null,
+};
+
+export type Branch_Deserialize = {
+	name: string,
+	description?: string | null,
+	remote: boolean,
+	current: boolean,
+	upstream: string | null,
+	trackedTip?: TrackedTip | null,
+	ahead: number,
+	behind: number,
+	outgoing?: OutgoingCommits | null,
+	lastCommitMs: number | null,
+	/**  Tip commit id. */
+	commit?: string,
+};
+
+export type Branch_Serialize = {
+	name: string,
+	description?: string | null,
+	remote: boolean,
+	current: boolean,
+	upstream: string | null,
+	trackedTip?: TrackedTip | null,
+	ahead: number,
+	behind: number,
+	outgoing?: OutgoingCommits | null,
+	lastCommitMs: number | null,
+	/**  Tip commit id. */
+	commit: string,
 };
 
 /**  Editor › General › Breadcrumbs. */
@@ -19039,6 +19076,14 @@ export type RecentProjectGroup = {
 	/**  Its projects, in the order they were added. */
 	paths: IpcPath[],
 	expanded?: boolean,
+};
+
+export type RecordedMerge = {
+	commit: string,
+	parents: string[],
+	subject: string,
+	timestamp: string,
+	fastForward: boolean,
 };
 
 /**  One followed redirect: the response and the `Location` it pointed to. */

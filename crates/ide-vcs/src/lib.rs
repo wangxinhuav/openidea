@@ -390,6 +390,9 @@ pub struct LogQuery {
 #[serde(rename_all = "camelCase")]
 pub struct Branch {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub description: Option<String>,
     pub remote: bool,
     pub current: bool,
     pub upstream: Option<String>,
@@ -1042,6 +1045,8 @@ pub struct ChangelistState {
 mod backend;
 mod bek;
 mod blame;
+mod branch_record;
+pub use branch_record::{BranchHistory, BranchRecord, RecordedMerge};
 mod block_history;
 mod case_rename;
 pub mod changelists;
@@ -1799,6 +1804,11 @@ impl Repo {
         let encoding = encoding.into();
         let _scope = self.execution_scope();
         write::diff_text(self, path, staged, encoding)
+    }
+
+    pub fn set_branch_description(&self, branch: &str, description: &str) -> IdeResult<()> {
+        let _scope = self.execution_scope();
+        write::set_branch_description(self, branch, description)
     }
 
     /// `git config --get <key>` (all scopes); `None` when unset.

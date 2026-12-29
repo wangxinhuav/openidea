@@ -2,11 +2,29 @@ use ide_core::event::DebugEvent;
 use ide_core::{DebugSessionId, IdeEvent, SharedSink};
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
 const WINDOW: Duration = Duration::from_millis(50);
 const MAX_BYTES: usize = 64 * 1024;
+
+/// Write each coalesced batch immediately, including partial lines and the final output before exit.
+pub(super) fn tee_console(sink: SharedSink, file: std::fs::File) -> SharedSink {
+    let file = Mutex::new(Some(file));
+    Arc::new(move |event| {
+        if let IdeEvent::Debug { event: DebugEvent::Output { output, .. }, .. } = &event {
+            let mut writer = file.lock();
+            if let Some(file) = writer.as_mut()
+                && let Err(error) = file.write_all(output.as_bytes())
+            {
+                tracing::warn!(%error, "cannot write debug console output");
+                *writer = None;
+            }
+        }
+        sink.emit(event);
+    })
+}
 
 #[derive(Default)]
 struct Pending {
@@ -98,6 +116,38 @@ mod tests {
             session: DebugSessionId(session),
             event: DebugEvent::Output { category: category.into(), output: output.into() },
         });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn debug_log_mirrors_live_output_and_drains_the_last_partial_line() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("doc/card.log");
+        let file = ide_run::open_console_output(root.path(), std::path::Path::new("doc/card.log")).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let saved = events.clone();
+        let console: SharedSink = Arc::new(move |event| saved.lock().push(event));
+        let (sink, _) = coalescing_sink(tee_console(console, file));
+
+        output(&sink, 1, "stdout", "服务启动\n");
+        tokio::task::yield_now().await;
+        tokio::time::advance(WINDOW).await;
+        tokio::task::yield_now().await;
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "服务启动\n");
+        output(&sink, 1, "stderr", "warning\n");
+        output(&sink, 1, "stdout", "done");
+        sink.emit(IdeEvent::Debug { session: DebugSessionId(1), event: DebugEvent::Terminated });
+        let logged = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(logged, "服务启动\nwarning\ndone");
+        let events = events.lock();
+        let displayed: String = events
+            .iter()
+            .filter_map(|event| match event {
+                IdeEvent::Debug { event: DebugEvent::Output { output, .. }, .. } => Some(output.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(displayed, logged);
+        assert!(matches!(events.last(), Some(IdeEvent::Debug { event: DebugEvent::Terminated, .. })));
     }
 
     #[tokio::test(start_paused = true)]

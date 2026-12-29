@@ -151,6 +151,7 @@ pub(crate) fn branches(repo: &gix::Repository) -> IdeResult<Vec<Branch>> {
     let head_name = repo.head_name().map_err(gx)?;
     let platform = repo.references().map_err(gx)?;
     let remotes = repo.remote_names();
+    let config = repo.config_snapshot();
     let mut out = Vec::new();
 
     for reference in platform.local_branches().map_err(gx)? {
@@ -161,8 +162,10 @@ pub(crate) fn branches(repo: &gix::Repository) -> IdeResult<Vec<Branch>> {
         let full = reference.name().to_owned();
         let Ok(id) = reference.peel_to_id().map(|id| id.detach()) else { continue };
         let current = head_name.as_ref().is_some_and(|h| h == &full);
+        let name = to_string(full.as_ref().shorten());
         let mut branch = Branch {
-            name: to_string(full.as_ref().shorten()),
+            description: config.string(format!("branch.{name}.description").as_str()).map(|s| s.to_string()),
+            name,
             remote: false,
             current,
             upstream: None,
@@ -196,6 +199,7 @@ pub(crate) fn branches(repo: &gix::Repository) -> IdeResult<Vec<Branch>> {
         let Ok(id) = reference.peel_to_id().map(|id| id.detach()) else { continue };
         out.push(Branch {
             name: to_string(full.as_ref().shorten()),
+            description: None,
             remote: true,
             current: false,
             upstream: None,

@@ -57,6 +57,7 @@ import { stripSlash } from "./model";
 import { clearConsole, useVcsConsole } from "./ops";
 import { loadBranches, refreshNow, useAnyGit, useVcs, vcsKindOf } from "./store";
 import { UnavailableReposBanner } from "./UnavailableReposBanner";
+import { BranchRecordPanel } from "./BranchRecordPanel";
 
 /** Tab between the log's main widgets. Fields, toolbars and the ends keep native traversal. */
 function onLogTab(e: KeyboardEvent<HTMLDivElement>) {
@@ -160,6 +161,8 @@ export function GitToolWindow() {
         <ConsoleView />
       ) : shown === "incoming" ? (
         <SvnIncomingPanel />
+      ) : shown === "branchRecord" ? (
+        <BranchRecordPanel />
       ) : shown === "worktrees" ? (
         <WorktreesPanel className={styles.worktrees} listClassName={styles.worktreeList} />
       ) : shown === "svnInfo" ? (

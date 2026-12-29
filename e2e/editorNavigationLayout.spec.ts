@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view";
-import { expect, stubDesktop, test } from "./fixtures";
+import { expect, stubDesktop, test, testWindows } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 /** The CodeMirror view of an editor element. */
@@ -115,6 +115,65 @@ test("a diff in a tool window that hides takes its hover popup along (#7433)", a
   );
   await expect(page.locator(".test-quick-doc")).toHaveCount(0);
 });
+
+testWindows(
+  "a declaration stays in view while Ctrl is held and Java code vision arrives",
+  async ({ workbench: page }) => {
+    await page.setViewportSize({ width: 1160, height: 720 });
+    await stubDesktop(page);
+    await openFile(page, "/dev/acme-api/Controller.java", "class Controller { void run() { service.submit(); } }");
+    await page.evaluate(async () => {
+      const backend = "/src/editor/core/backend.ts";
+      const { docBackend } = await import(/* @vite-ignore */ backend);
+      const path = "/dev/acme-api/Service.java";
+      const methods = Array.from(
+        { length: 120 },
+        (_, i) => `    /**\n     * Method ${i}\n     */\n    void method${i}();\n\n`,
+      );
+      const text = `public interface Service {\n${methods.join("")}    void submit();\n${"\n".repeat(40)}}`;
+      docBackend().files.set(path, text);
+      window.__ipc.handlers.fs_probe = () => ({ size: text.length, binary: false, tooLarge: false });
+      window.__ipc.handlers.fs_read_text = () => text;
+      window.__ipc.handlers.lsp_goto = () => [
+        { path, range: { start: { line: 601, col: 9 }, end: { line: 601, col: 15 } } },
+      ];
+    });
+    const point = await page
+      .locator(".cm-editor .cm-content:visible")
+      .first()
+      .evaluate((el) => {
+        const { view } = (el as CmContent).cmTile;
+        const box = view.coordsAtPos(view.state.doc.toString().indexOf("submit") + 2)!;
+        return { x: box.left, y: (box.top + box.bottom) / 2 };
+      });
+    await page.keyboard.down("Control");
+    await page.mouse.click(point.x, point.y);
+    await expect(page.locator(".cm-activeLine")).toContainText("void submit();", { timeout: 7000 });
+    await page.waitForTimeout(200);
+    const before = await textTop(page, "submit()");
+    expect(before).not.toBeNull();
+    // A repeated modifier keydown now goes to the newly focused editor.
+    await page.keyboard.down("Control");
+    await page
+      .locator(".cm-editor .cm-content")
+      .first()
+      .evaluate(async (el, fixture) => {
+        const { addBlockWidgets } = await import(/* @vite-ignore */ fixture);
+        const { view } = (el as CmContent).cmTile;
+        addBlockWidgets(
+          view,
+          Array.from({ length: 60 }, (_, i) => 5 + i * 10),
+        );
+        // Other language features can dispatch before CodeMirror measures the new rows.
+        view.dispatch({});
+      }, FIXTURE);
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(300);
+    const after = await textTop(page, "submit()");
+    expect(after).not.toBeNull();
+    expect(Math.abs(after! - before!)).toBeLessThan(2);
+  },
+);
 
 test("a revealed line stays put while block widgets arrive above it (#7433)", async ({ workbench: page }) => {
   await page.setViewportSize({ width: 900, height: 600 });

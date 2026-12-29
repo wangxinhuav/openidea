@@ -85,7 +85,12 @@ export function gitTabs(input: GitTabsInput): ContentTab[] {
       closable: true,
     })),
     { id: "console", label: "Console" },
-    ...(input.noGit ? [] : [{ id: "worktrees", label: "Worktrees" }]),
+    ...(input.noGit
+      ? []
+      : [
+          { id: "worktrees", label: "Worktrees" },
+          { id: "branchRecord", label: tx("Development record") },
+        ]),
     ...(input.workingCopies ? [{ id: "svnInfo", label: "Subversion Working Copies Information" }] : []),
   ];
 }

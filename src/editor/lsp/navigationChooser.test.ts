@@ -61,6 +61,24 @@ afterEach(() => {
 });
 
 describe("locationItems", () => {
+  it("distinguishes two Java arguments using the same Spring placeholder on one line", async () => {
+    const path = "/p/src/SysBaseService.java";
+    const line = '@FeignClient(name = "${feign.pmSys}", url = "${feign.pmSys}")';
+    readManyFileLines.mockResolvedValue(new Map([[path, [line]]]));
+    project("/p");
+    const targets = [line.indexOf("feign.pmSys"), line.lastIndexOf("feign.pmSys")].map((col) => ({
+      path,
+      uri: null,
+      range: { start: { line: 0, col }, end: { line: 0, col: col + 11 } },
+    }));
+    const items = await locationItems(targets);
+    expect(items.map((item) => item.label)).toEqual(["name", "url"]);
+    expect(items.map((item) => item.target?.path)).toEqual([
+      "src/SysBaseService.java:1:24",
+      "src/SysBaseService.java:1:48",
+    ]);
+  });
+
   it("shows the name, container and project-relative path:line", async () => {
     const line = "class _StatefulDataset(Base):";
     const lines = ["", line, "", "    def refresh(self) -> None:"];

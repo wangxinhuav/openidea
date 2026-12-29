@@ -1867,6 +1867,57 @@ pub async fn vcs_restore_branch(
 }
 
 #[command(trust = trusted)]
+pub async fn vcs_branch_record(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    branch: String,
+) -> IdeResult<ide_vcs::BranchRecord> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    blocking(move || project.with_repo_at(repo.as_deref(), |r| r.branch_record(&branch))).await
+}
+
+#[command(trust = trusted)]
+pub async fn vcs_save_branch_record(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    branch: String,
+    data: String,
+) -> IdeResult<()> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    blocking(move || project.with_repo_at(repo.as_deref(), |r| r.save_branch_record(&branch, &data))).await
+}
+
+#[command(trust = trusted)]
+pub async fn vcs_branch_history(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    branch: String,
+    base: Option<String>,
+) -> IdeResult<ide_vcs::BranchHistory> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    blocking(move || project.with_repo_at(repo.as_deref(), |r| r.branch_history(&branch, base.as_deref()))).await
+}
+
+#[command(trust = trusted)]
+pub async fn vcs_set_branch_description(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    branch: String,
+    description: String,
+) -> IdeResult<()> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    blocking(move || project.with_repo_at(repo.as_deref(), |r| r.set_branch_description(&branch, &description))).await
+}
+
+#[command(trust = trusted)]
 pub async fn vcs_rename_branch(
     host: &Host,
     window: &str,
@@ -3963,6 +4014,10 @@ ide_command::domain!(
     vcs_remotes,
     vcs_remove_worktree,
     vcs_rename_branch,
+    vcs_set_branch_description,
+    vcs_branch_record,
+    vcs_save_branch_record,
+    vcs_branch_history,
     vcs_restore_branch,
     vcs_restore_head,
     vcs_restore_tag,

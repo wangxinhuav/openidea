@@ -64,10 +64,12 @@ function branchDetail(n: BranchTreeNode, total: number, sync: BranchSyncSummary 
         {sync && <BranchSync {...sync} />}
       </span>
     ) : null;
-  if (!repos && !markers) return undefined;
+  const note = n.branch?.description;
+  if (!repos && !markers && !note) return undefined;
   return (
     <>
       {markers}
+      {note && <span className={styles.branchNote}>{note.split("\n", 1)[0]}</span>}
       {repos}
     </>
   );

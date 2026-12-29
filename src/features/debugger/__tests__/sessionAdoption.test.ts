@@ -86,6 +86,14 @@ describe("sessions of a window whose backend changes", () => {
 });
 
 describe("Attach to Node.js with Reconnect automatically", () => {
+  it("leaves the running program's console file alone when attaching", async () => {
+    const target = { ...launch, request: "attach" };
+    await startSession(target, {
+      runConfig: { name: "Attach", kind: "node-remote", outputFile: "app.log" } as RunConfig,
+    });
+    expect(ipc.debugStart).toHaveBeenLastCalledWith(target, null);
+  });
+
   const attach = (restart: boolean) =>
     startSession(
       { ...launch, name: "Attach", request: "attach" },

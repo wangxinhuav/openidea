@@ -81,10 +81,17 @@
   flex: 1;
   min-height: 0;
 }
-/* Long repository lists shrink before the branch name. The factor keeps the name's share of the
+/* Notes and repository lists shrink before the branch name. The factor keeps the name's share of the
    shrinking under a layout unit, as in the plugin views: a fraction of a pixel ends it with an ellipsis. */
-.mergedBranchTree {
+.mergedBranchTree,
+.branchTree [role="treeitem"]:has(.branchNote) {
   --tree-detail-flex-shrink: 1000000000;
+}
+.branchNote {
+  margin-left: var(--space-1-5);
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .branchRepos {
   margin-left: var(--space-1-5);
